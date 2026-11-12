@@ -1,0 +1,1 @@
+gitversion --update-assembly-info
