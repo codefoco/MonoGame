@@ -116,6 +116,22 @@ namespace Microsoft.Xna.Framework.Graphics
             PlatformConstruct(Stage, shaderBytecode);
         }
 
+        internal Shader(GraphicsDevice device,
+                        ShaderStage stage,
+                        byte[] shaderBytecode,
+                        SamplerInfo[] samplers,
+                        int[] cBuffers,
+                        VertexAttribute[] attributes)
+        {
+            GraphicsDevice = device;
+            Stage = stage;
+            Samplers = samplers;
+            CBuffers = cBuffers;
+            Attributes = attributes;
+            HashKey = MonoGame.Framework.Utilities.Hash.ComputeHash(shaderBytecode);
+            PlatformConstruct(Stage, shaderBytecode);
+        }
+
         internal protected override void GraphicsDeviceResetting()
         {
             PlatformGraphicsDeviceResetting();

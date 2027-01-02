@@ -67,6 +67,7 @@
     <PackageReference Include="SharpDX" Version="$(SharpDXVersion)" />
     <PackageReference Include="SharpDX.Direct2D1" Version="$(SharpDXVersion)" />
     <PackageReference Include="SharpDX.Direct3D11" Version="$(SharpDXVersion)" />
+    <PackageReference Include="SharpDX.D3DCompiler" Version="$(SharpDXVersion)" />
     <PackageReference Include="SharpDX.DXGI" Version="$(SharpDXVersion)" />
     <PackageReference Include="SharpDX.MediaFoundation" Version="$(SharpDXVersion)" />
     <PackageReference Include="SharpDX.XAudio2" Version="$(SharpDXVersion)" />

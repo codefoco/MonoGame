@@ -47,6 +47,11 @@ namespace Microsoft.Xna.Framework.Graphics
         internal ConstantBuffer[] ConstantBuffers { get; private set; }
 
         private Shader[] _shaders;
+        private bool _runtimeSourceEffect;
+        private EffectParameter _runtimeMatrixParameter;
+        private Matrix _runtimeProjection;
+        private Matrix _runtimeWorld;
+        private Matrix _runtimeCachedProjection;
 
 	    private readonly bool _isClone;
 
@@ -69,6 +74,25 @@ namespace Microsoft.Xna.Framework.Graphics
         public Effect(GraphicsDevice graphicsDevice, byte[] effectCode)
             : this(graphicsDevice, effectCode, 0, effectCode.Length)
         {
+        }
+
+        /// <summary>
+        /// Creates a SpriteBatch-compatible effect from platform-native shader source.
+        /// GLSL/GLES is used on OpenGL platforms and HLSL is used on DirectX platforms.
+        /// </summary>
+        public Effect(GraphicsDevice graphicsDevice, string pixelShaderSource)
+            : this(graphicsDevice)
+        {
+            if (string.IsNullOrEmpty(pixelShaderSource))
+                throw new ArgumentNullException("pixelShaderSource");
+
+            _runtimeSourceEffect = true;
+            _runtimeWorld = Matrix.Identity;
+            _runtimeProjection = Matrix.Identity;
+            _runtimeCachedProjection = _runtimeProjection;
+
+            ConstructFromSource(pixelShaderSource);
+            _runtimeMatrixParameter = Parameters["MatrixTransform"];
         }
 
 
@@ -123,6 +147,326 @@ namespace Microsoft.Xna.Framework.Graphics
             _isClone = true;
             Clone(cloneSource);
         }
+
+        private void ConstructFromSource(string pixelShaderSource)
+        {
+#if OPENGL
+            ConstructFromOpenGLSource(pixelShaderSource);
+#elif DIRECTX
+            ConstructFromDirectXSource(pixelShaderSource);
+#else
+            throw new NotSupportedException("Runtime shader source is not supported on this MonoGame backend.");
+#endif
+        }
+
+#if OPENGL
+        private void ConstructFromOpenGLSource(string pixelShaderSource)
+        {
+            string vertexShaderSource;
+#if GLES
+            vertexShaderSource =
+                "attribute vec4 Position;\n" +
+                "attribute vec4 Color;\n" +
+                "attribute vec2 TexCoord;\n" +
+                "varying vec4 v_color;\n" +
+                "varying vec4 vColor;\n" +
+                "varying vec2 v_tex_coord;\n" +
+                "varying vec2 vTexCoord;\n" +
+                "uniform vec4 c0[4];\n" +
+                "void main()\n" +
+                "{\n" +
+                "    mat4 MatrixTransform = mat4(c0[0], c0[1], c0[2], c0[3]);\n" +
+                "    gl_Position = MatrixTransform * Position;\n" +
+                "    v_color = Color;\n" +
+                "    vColor = Color;\n" +
+                "    v_tex_coord = TexCoord;\n" +
+                "    vTexCoord = TexCoord;\n" +
+                "}\n";
+#else
+            vertexShaderSource =
+                "#version 120\n" +
+                "attribute vec4 Position;\n" +
+                "attribute vec4 Color;\n" +
+                "attribute vec2 TexCoord;\n" +
+                "varying vec4 v_color;\n" +
+                "varying vec4 vColor;\n" +
+                "varying vec2 v_tex_coord;\n" +
+                "varying vec2 vTexCoord;\n" +
+                "uniform vec4 c0[4];\n" +
+                "void main()\n" +
+                "{\n" +
+                "    mat4 MatrixTransform = mat4(c0[0], c0[1], c0[2], c0[3]);\n" +
+                "    gl_Position = MatrixTransform * Position;\n" +
+                "    v_color = Color;\n" +
+                "    vColor = Color;\n" +
+                "    v_tex_coord = TexCoord;\n" +
+                "    vTexCoord = TexCoord;\n" +
+                "}\n";
+#endif
+
+            EffectParameter matrixParameter = new EffectParameter(
+                EffectParameterClass.Matrix,
+                EffectParameterType.Single,
+                "MatrixTransform",
+                4,
+                4,
+                string.Empty,
+                EffectAnnotationCollection.Empty,
+                EffectParameterCollection.Empty,
+                EffectParameterCollection.Empty,
+                new float[16]);
+
+            EffectParameter textureParameter = new EffectParameter(
+                EffectParameterClass.Object,
+                EffectParameterType.Texture2D,
+                "Texture",
+                1,
+                1,
+                string.Empty,
+                EffectAnnotationCollection.Empty,
+                EffectParameterCollection.Empty,
+                EffectParameterCollection.Empty,
+                null);
+
+            Parameters = new EffectParameterCollection(new[] { matrixParameter, textureParameter });
+
+            ConstantBuffers = new[]
+            {
+                new ConstantBuffer(
+                    GraphicsDevice,
+                    64,
+                    new[] { 0 },
+                    new[] { 0 },
+                    "c0")
+            };
+
+            VertexAttribute[] attributes =
+            {
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.Position,
+                    index = 0,
+                    name = "Position"
+                },
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.Color,
+                    index = 0,
+                    name = "Color"
+                },
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.TextureCoordinate,
+                    index = 0,
+                    name = "TexCoord"
+                }
+            };
+
+            SamplerInfo[] pixelSamplers =
+            {
+                new SamplerInfo
+                {
+                    type = SamplerType.Sampler2D,
+                    textureSlot = 0,
+                    samplerSlot = 0,
+                    name = "Texture",
+                    parameter = 1
+                }
+            };
+
+            Shader vertexShader = new Shader(
+                GraphicsDevice,
+                ShaderStage.Vertex,
+                System.Text.Encoding.ASCII.GetBytes(vertexShaderSource),
+                new SamplerInfo[0],
+                new[] { 0 },
+                attributes);
+
+            Shader pixelShader = new Shader(
+                GraphicsDevice,
+                ShaderStage.Pixel,
+                System.Text.Encoding.ASCII.GetBytes(pixelShaderSource),
+                pixelSamplers,
+                new int[0],
+                new VertexAttribute[0]);
+
+            _shaders = new[] { vertexShader, pixelShader };
+
+            EffectPass pass = new EffectPass(
+                this,
+                "Default",
+                vertexShader,
+                pixelShader,
+                null,
+                null,
+                null,
+                EffectAnnotationCollection.Empty);
+
+            EffectTechnique technique = new EffectTechnique(
+                this,
+                "SpriteBatch",
+                new EffectPassCollection(new[] { pass }),
+                EffectAnnotationCollection.Empty);
+
+            Techniques = new EffectTechniqueCollection(new[] { technique });
+            CurrentTechnique = Techniques[0];
+        }
+#elif DIRECTX
+        private void ConstructFromDirectXSource(string pixelShaderSource)
+        {
+            const string vertexShaderSource =
+                "cbuffer MatrixTransform : register(b0)\n" +
+                "{\n" +
+                "    float4x4 MatrixTransform;\n" +
+                "}\n" +
+                "struct VSInput\n" +
+                "{\n" +
+                "    float4 Position : POSITION0;\n" +
+                "    float4 Color : COLOR0;\n" +
+                "    float2 TexCoord : TEXCOORD0;\n" +
+                "};\n" +
+                "struct VSOutput\n" +
+                "{\n" +
+                "    float4 Position : SV_Position;\n" +
+                "    float4 Color : COLOR0;\n" +
+                "    float2 TexCoord : TEXCOORD0;\n" +
+                "};\n" +
+                "VSOutput SpriteVertexShader(VSInput input)\n" +
+                "{\n" +
+                "    VSOutput output;\n" +
+                "    output.Position = mul(input.Position, MatrixTransform);\n" +
+                "    output.Color = input.Color;\n" +
+                "    output.TexCoord = input.TexCoord;\n" +
+                "    return output;\n" +
+                "}\n";
+
+            SharpDX.D3DCompiler.CompilationResult vertexResult =
+                SharpDX.D3DCompiler.ShaderBytecode.Compile(
+                    vertexShaderSource,
+                    "SpriteVertexShader",
+                    "vs_4_0",
+                    SharpDX.D3DCompiler.ShaderFlags.EnableBackwardsCompatibility,
+                    SharpDX.D3DCompiler.EffectFlags.None);
+            if (vertexResult.HasErrors)
+                throw new InvalidOperationException(vertexResult.Message);
+
+            SharpDX.D3DCompiler.CompilationResult pixelResult =
+                SharpDX.D3DCompiler.ShaderBytecode.Compile(
+                    pixelShaderSource,
+                    "main",
+                    "ps_4_0",
+                    SharpDX.D3DCompiler.ShaderFlags.EnableBackwardsCompatibility,
+                    SharpDX.D3DCompiler.EffectFlags.None);
+            if (pixelResult.HasErrors)
+                throw new InvalidOperationException(pixelResult.Message);
+
+            EffectParameter matrixParameter = new EffectParameter(
+                EffectParameterClass.Matrix,
+                EffectParameterType.Single,
+                "MatrixTransform",
+                4,
+                4,
+                string.Empty,
+                EffectAnnotationCollection.Empty,
+                EffectParameterCollection.Empty,
+                EffectParameterCollection.Empty,
+                new float[16]);
+
+            EffectParameter textureParameter = new EffectParameter(
+                EffectParameterClass.Object,
+                EffectParameterType.Texture2D,
+                "Texture",
+                1,
+                1,
+                string.Empty,
+                EffectAnnotationCollection.Empty,
+                EffectParameterCollection.Empty,
+                EffectParameterCollection.Empty,
+                null);
+
+            Parameters = new EffectParameterCollection(new[] { matrixParameter, textureParameter });
+            ConstantBuffers = new[]
+            {
+                new ConstantBuffer(
+                    GraphicsDevice,
+                    64,
+                    new[] { 0 },
+                    new[] { 0 },
+                    "MatrixTransform")
+            };
+
+            VertexAttribute[] attributes =
+            {
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.Position,
+                    index = 0,
+                    name = "POSITION"
+                },
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.Color,
+                    index = 0,
+                    name = "COLOR"
+                },
+                new VertexAttribute
+                {
+                    usage = VertexElementUsage.TextureCoordinate,
+                    index = 0,
+                    name = "TEXCOORD"
+                }
+            };
+
+            Shader vertexShader = new Shader(
+                GraphicsDevice,
+                ShaderStage.Vertex,
+                vertexResult.Bytecode.Data,
+                new SamplerInfo[0],
+                new[] { 0 },
+                attributes);
+
+            SamplerInfo[] pixelSamplers =
+            {
+                new SamplerInfo
+                {
+                    type = SamplerType.Sampler2D,
+                    textureSlot = 0,
+                    samplerSlot = 0,
+                    name = "Texture",
+                    parameter = 1
+                }
+            };
+
+            Shader pixelShader = new Shader(
+                GraphicsDevice,
+                ShaderStage.Pixel,
+                pixelResult.Bytecode.Data,
+                pixelSamplers,
+                new int[0],
+                new VertexAttribute[0]);
+
+            _shaders = new[] { vertexShader, pixelShader };
+
+            EffectPass pass = new EffectPass(
+                this,
+                "Default",
+                vertexShader,
+                pixelShader,
+                null,
+                null,
+                null,
+                EffectAnnotationCollection.Empty);
+
+            EffectTechnique technique = new EffectTechnique(
+                this,
+                "SpriteBatch",
+                new EffectPassCollection(new[] { pass }),
+                EffectAnnotationCollection.Empty);
+
+            Techniques = new EffectTechniqueCollection(new[] { technique });
+            CurrentTechnique = Techniques[0];
+        }
+#endif
 
         private MGFXHeader ReadHeader(byte[] effectCode, int index)
         {
@@ -179,6 +523,11 @@ namespace Microsoft.Xna.Framework.Graphics
 
             // Take a reference to the original shader list.
             _shaders = cloneSource._shaders;
+            _runtimeSourceEffect = cloneSource._runtimeSourceEffect;
+            _runtimeWorld = cloneSource._runtimeWorld;
+            _runtimeProjection = cloneSource._runtimeProjection;
+            _runtimeCachedProjection = cloneSource._runtimeCachedProjection;
+            _runtimeMatrixParameter = Parameters["MatrixTransform"];
         }
 
         /// <summary>
@@ -195,8 +544,42 @@ namespace Microsoft.Xna.Framework.Graphics
             return new Effect(this);
 		}
 
+		public Matrix World
+		{
+		    get
+		    {
+		        return _runtimeWorld;
+		    }
+		    set
+		    {
+		        _runtimeWorld = value;
+		        Matrix.Multiply(ref _runtimeWorld, ref _runtimeProjection, out _runtimeCachedProjection);
+		    }
+		}
+
+		public Matrix Projection
+		{
+		    get
+		    {
+		        return _runtimeProjection;
+		    }
+		    set
+		    {
+		        _runtimeProjection = value;
+		        Matrix.Multiply(ref _runtimeWorld, ref _runtimeProjection, out _runtimeCachedProjection);
+		    }
+		}
+
         protected internal virtual void OnApply()
         {
+            if (_runtimeSourceEffect)
+            {
+                Matrix.Multiply(ref _runtimeWorld, ref _runtimeProjection, out _runtimeCachedProjection);
+                if (_runtimeMatrixParameter != null)
+                {
+                    _runtimeMatrixParameter.SetValue(_runtimeCachedProjection);
+                }
+            }
         }
 
         protected override void Dispose(bool disposing)
